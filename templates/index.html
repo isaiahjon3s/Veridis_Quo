@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Veridis Quo</title>
-<meta name="claude:search" content="The words Veridis Quo over audio-reactive raymarched 3D fractals: a Mandelbulb, a kaleidoscopic tunnel and a quaternion Julia set that pulse, zoom and change colour with the music. Click anywhere to start the sound. A minimal music visualizer.">
+<meta name="claude:search" content="The words Veridis Quo over audio-reactive raymarched 3D fractals: a Mandelbulb, a kaleidoscopic tunnel and a quaternion Julia set that pulse, zoom and change colour with the music. The music starts on its own. A minimal music visualizer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Syncopate:wght@700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
@@ -246,8 +246,9 @@ function playUrl(url, label) {
   }
   mediaEl.src = url;
   ctx.resume();
-  mediaEl.play().then(() => { mode = 'track'; started(); })
-    .catch(e => { $('err').textContent = 'That file could not be played: ' + e.message; });
+  mode = 'track';
+  mediaEl.play().then(() => started())
+    .catch(e => { if (e.name !== 'NotAllowedError') $('err').textContent = 'That file could not be played: ' + e.message; });
 }
 
 function playFile(f) {
@@ -427,19 +428,39 @@ requestAnimationFrame(frame);
 
 // ---------- UI: click anywhere to start, nothing on screen but the title ----------
 function started() { $('err').textContent = ''; sceneStart = (performance.now() - t0) / 1000; }
-function togglePlay() {
-  if (!mode) return;
-  if (mode === 'track') { if (mediaEl.paused) { ctx.resume(); mediaEl.play(); } else mediaEl.pause(); }
-  else if (ctx.state === 'running') ctx.suspend(); else ctx.resume();
-}
+const hasTrack = () => window.TRACK_URL && !/\{\{/.test(window.TRACK_URL);
+const audible = () => mode && ctx && ctx.state === 'running' && (mode === 'synth' || !mediaEl.paused);
+// Start the music, or resume it if the browser held it back.
 function start() {
-  if (mode) return;
-  if (window.TRACK_URL && !/\{\{/.test(window.TRACK_URL)) playUrl(window.TRACK_URL);
-  else startSynth();
+  if (hasTrack()) {
+    if (!mediaEl || mediaEl.paused) playUrl(window.TRACK_URL);
+    else ctx.resume();
+  } else if (!synth) startSynth();
+  else ctx.resume();
 }
-addEventListener('pointerdown', () => { if (mode) togglePlay(); else start(); });
+function togglePlay() {
+  if (!audible()) return start();
+  if (mode === 'track') mediaEl.pause(); else ctx.suspend();
+}
+// Autoplay as soon as the page loads. Browsers that block sound until the
+// visitor interacts get it on their very first click, tap, scroll or key.
+start();
+let unlockedAt = 0;
+const mark = () => { if (!unlockedAt && audible()) unlockedAt = performance.now(); };
+const unlock = () => {
+  if (unlockedAt) return;
+  if (!audible()) start();
+  mark();
+  if (ctx) ctx.resume().then(mark);
+  if (mediaEl) mediaEl.play().then(mark, () => {});
+};
+for (const ev of ['pointerdown', 'touchend', 'keydown', 'click'])
+  addEventListener(ev, unlock, { capture: true });
+// After the music is going, a click pauses or resumes it.
+const canToggle = () => unlockedAt && performance.now() - unlockedAt > 500;
+addEventListener('click', () => { if (canToggle()) togglePlay(); });
 addEventListener('keydown', e => {
-  if (e.code === 'Space') { e.preventDefault(); mode ? togglePlay() : start(); }
+  if (e.code === 'Space') { e.preventDefault(); if (canToggle()) togglePlay(); }
   else if (e.code === 'ArrowRight') goScene(scene + 1);
   else if (e.code === 'ArrowLeft') goScene(scene - 1);
   else if (e.key === 'f' || e.key === 'F') { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch (_) {} }
